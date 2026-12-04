@@ -6,9 +6,10 @@ and prints a per-day summary for the most recent ``--days`` days, so a bad
 run is visible as a dip in the trend rather than a single red number.
 
 Run:  python scripts/eval_trend.py [--history PATH] [--days N]
-      [--stale-days N] [--min-runs N] [--min-avg PCT] [--min-worst PCT]
-      [--min-latest PCT] [--min-best PCT] [--min-spread PCT] [--min-days N] [--min-llms N]
-      [--min-provider-runs N]
+      [--stale-days N] [--min-runs N] [--min-avg PCT] [--min-day-avg PCT]
+      [--min-worst PCT] [--min-latest PCT] [--min-best PCT] [--min-spread PCT]
+      [--min-days N] [--min-llms N] [--min-provider-runs N]
+      [--min-day-runs N] [--min-day-latest PCT]
       [--by-llm] [--quiet] [--json PATH]
 
 JSON output: pass --json PATH to also write the window summary, the
@@ -34,18 +35,39 @@ parsing prose. It also names the thinnest provider
 provider with the fewest runs in the window, ties naming the
 alphabetically first provider, the same value the
 ``--min-provider-runs`` gate checks), so a CI dashboard sees the
-thinnest provider without parsing prose. It also names the latest
+thinnest provider without parsing prose. It also names the thinnest
+day (``thinnest_day`` plus ``thinnest_day_runs`` — the day with the
+fewest runs in the window, ties naming the earliest day, the same
+value the ``--min-day-runs`` gate checks), so a CI dashboard sees
+the thinnest day without parsing prose. It also names the latest
 provider (``latest_provider`` plus ``latest_provider_accuracy`` —
 the provider behind the window's newest run, the same value the
 summary already prints as ``latest`` and the ``--min-latest`` gate
 checks), so a CI dashboard sees the provider behind the latest run
-without parsing prose. Each ``by_llm`` entry also records the provider's
+without parsing prose. It also records the worst day
+(``worst_day`` plus ``worst_day_avg`` — the day with the lowest
+rounded per-day average accuracy, ties naming the earliest day,
+the same values the ``--min-day-avg`` gate checks), so a CI
+dashboard gets the bad day without parsing prose. It also names the
+worst day latest (``worst_day_latest`` plus
+``worst_day_latest_accuracy`` — the day whose latest run is the
+lowest, ties naming the earliest day, the same values the
+``--min-day-latest`` gate checks), so a CI dashboard gets the day
+that ended on the worst run without parsing prose. Each ``days`` entry also records the day's
+latest provider (``latest_provider`` — the provider behind the day's
+newest run, blank cells grouping under "-"), so a per-day dip can be
+attributed to a provider without parsing prose. Each ``days`` entry
+also records ``is_worst_day`` / ``is_worst_day_latest`` flags — the
+same values the prose per-day lines mark with ``← worst day`` /
+``← worst day latest`` (from the same shared helpers), so a CI
+dashboard gets the markers without parsing prose. Each ``by_llm`` entry also records the provider's
 ``share`` of the window's runs (percent, 1 decimal — the same value
 the prose breakdown prints as ``{n} of {total} runs``), so a CI
 dashboard gets the weighting without parsing prose. The file is written
 even when the window holds no runs (``runs`` 0, empty ``days`` and
 ``by_llm``, ``worst_provider``, ``best_provider``,
-``thinnest_provider`` and ``latest_provider`` null), and a
+``thinnest_provider``, ``latest_provider``, ``worst_day`` and
+``worst_day_latest`` null), and a
 write failure exits 2.
 
 Archiving the trend: pass --json reports/trend.json to write the JSON
@@ -71,6 +93,11 @@ when the window's average accuracy drops below PCT, while still
 printing the trend — so a trend that is fresh and thick but bad still
 shows red. An empty window fails the check (no average to meet the
 floor).
+
+Minimum-day-average check: pass --min-day-avg PCT to warn on stderr and exit 1
+when any single day's average accuracy in the window drops below PCT, while still
+printing the trend — so a bad day can't hide inside a healthy window average.
+An empty window fails the check (no day average to meet the floor).
 
 Minimum-worst check: pass --min-worst PCT to warn on stderr and exit 1
 when the window's worst single run drops below PCT, while still
@@ -124,6 +151,20 @@ empty window fails the check (no providers to count). Blank llm cells
 group under "-" like the per-day lines, so an unnamed provider counts
 as one provider.
 
+Minimum-day-runs check: pass --min-day-runs N to warn on stderr and
+exit 1 when any single day in the window has fewer than N runs, while
+still printing the trend — so a day with a single lucky run can't hide
+inside a thick window (the window can pass --min-runs on total runs
+while one day barely ran at all). An empty window fails the check
+(no days to count).
+
+Minimum-day-latest check: pass --min-day-latest PCT to warn on stderr and
+exit 1 when any single day's latest run in the window drops below PCT,
+while still printing the trend — so a day that ends on a regression
+shows red even when its average is fine (a day can pass --min-day-avg
+on a strong average while its last run regressed). An empty window
+fails the check (no day latest run to meet the floor).
+
 Per-LLM breakdown: pass --by-llm to print, under the window summary,
 one line per provider (its share of the window's runs — e.g.
 `gemini: 1 of 3 runs` — average accuracy, worst run, and latest
@@ -148,11 +189,49 @@ first provider, the same value the JSON window summary reports as
 ``thinnest_provider`` / ``thinnest_provider_runs`` and the
 ``--min-provider-runs`` gate checks), so the thinnest provider stays
 visible on the summary line without reading the breakdown lines.
+It also names the thinnest day (e.g. `thinnest day: 2026-10-20
+(1 run)` — the day with the fewest runs in the window, ties naming
+the earliest day, the same value the JSON window summary reports as
+``thinnest_day`` / ``thinnest_day_runs`` and the ``--min-day-runs``
+gate checks), so the thinnest day stays visible on the summary line
+without reading the per-day lines.
+It also names the worst day latest (e.g. `worst day latest:
+2026-10-20 (90.0%)` — the day whose latest run is the lowest,
+ties naming the earliest day, the same values the JSON window
+summary reports as ``worst_day_latest`` /
+``worst_day_latest_accuracy`` and the ``--min-day-latest`` gate
+checks), so the day that ended on the worst run stays visible on
+the summary line without reading the per-day lines.
 It also names the latest provider (e.g. `latest provider: gemini
 (100.0%)` — the provider behind the window's newest run, the same
 value the summary already prints as `latest` and the `--min-latest`
 gate checks), so the provider behind the latest run stays visible on
-the summary line without reading the breakdown lines.
+the summary line without reading the breakdown lines. The summary
+line also names the worst day (e.g. `worst day: 2026-11-20 (90.0%)`
+— the day with the lowest rounded per-day average accuracy, ties
+naming the earliest day, the same values the JSON window summary
+reports as `worst_day` / `worst_day_avg` and the `--min-day-avg`
+gate checks), so the bad day stays visible even in `--quiet` mode
+without reading the per-day lines.
+Each per-day line also names the day's latest provider (e.g.
+`latest provider: mock` — the provider behind the day's newest run,
+the same value the JSON `days` entries report as `latest_provider`),
+so a per-day dip can be attributed to a provider without `--json`.
+The worst day's per-day line also carries a `← worst day` marker
+(the same day the summary line names as `worst day:` and the JSON
+window summary reports as `worst_day` / `worst_day_avg`, ties
+naming the earliest day), so the bad day stands out in the full
+(non-quiet) output without scanning the averages. The worst day
+latest's per-day line also carries a `← worst day latest` marker
+(the same day the summary line names as `worst day latest:` and
+the JSON window summary reports as `worst_day_latest` /
+`worst_day_latest_accuracy`, ties naming the earliest day), so the
+day that ended on the worst run stands out in the full (non-quiet)
+output without scanning the latest runs — symmetric with the
+worst-day marker. A day that is both the worst day and the worst
+day latest carries both markers, worst day latest first (the same
+order the summary line names them), so its line still ends with
+`← worst day`.
 Blank llm cells group under "-" like the per-day lines.
 
 Quiet mode: pass --quiet to print only the window summary line (and
@@ -165,7 +244,9 @@ Exit codes: 0 on success, 1 when --stale-days is given and the newest
 recorded run is older than that many days (or there are no runs at all),
 when --min-runs is given and the window holds fewer than N runs, when
 --min-avg is given and the window average is below PCT (or there are
-no runs at all), or when --min-worst is given and the window's worst
+no runs at all), when --min-day-avg is given and any single day's
+average accuracy is below PCT (or there are no runs at all), or when
+--min-worst is given and the window's worst
 run is below PCT (or there are no runs at all), when --min-latest is
 given and the window's latest run is below PCT (or there are no runs
 at all), when --min-best is given and the best provider's worst run
@@ -177,8 +258,11 @@ at all), when --min-llms is
 given and the window's runs come from fewer than N distinct LLM
 values (or there are no runs at all), when --min-provider-runs is
 given and any provider in the window has fewer than N runs (or there
-are no runs at all), 2 when the history file
-is missing or unreadable.
+are no runs at all), when --min-day-runs is given and any single day
+in the window has fewer than N runs (or there are no runs at all), when
+--min-day-latest is given and any single day's latest run in the window
+is below PCT (or there are no runs at all), 2
+when the history file is missing or unreadable.
 """
 
 import argparse
@@ -277,9 +361,72 @@ def _providers_by_worst(by_provider):
     return sorted(by_provider, key=lambda p: (min(by_provider[p]), p))
 
 
+def _worst_day(day_rows):
+    """Return (worst day, its average accuracy) for a day_rows list.
+
+    The worst day is the one with the lowest rounded per-day average
+    accuracy — the same value the per-day trend lines print — so the
+    JSON window summary and the ``--min-day-avg`` gate name the same
+    day; ties name the earliest day, so the result is deterministic.
+    Returns (None, None) when there are no days.
+    """
+    if not day_rows:
+        return None, None
+    worst_day, worst_rows = min(
+        day_rows,
+        key=lambda pair: (summarize(pair[1])["avg_accuracy"], pair[0]),
+    )
+    return worst_day, summarize(worst_rows)["avg_accuracy"]
+
+
+def _thinnest_day(day_rows):
+    """Return (thinnest day, its run count) for a day_rows list.
+
+    The thinnest day is the one with the fewest runs — the same value
+    the JSON window summary reports as ``thinnest_day`` /
+    ``thinnest_day_runs`` and the ``--min-day-runs`` gate checks, so
+    the summary naming, the JSON and the gate can never name different
+    days; ties name the earliest day, mirroring the worst day's
+    tie-break, so the result is deterministic.
+    Returns (None, None) when there are no days.
+    """
+    if not day_rows:
+        return None, None
+    thinnest_day, thinnest_rows = min(
+        day_rows,
+        key=lambda pair: (len(pair[1]), pair[0]),
+    )
+    return thinnest_day, len(thinnest_rows)
+
+
+def _worst_day_latest(day_rows):
+    """Return (worst day latest, its latest-run accuracy) for day_rows.
+
+    The worst day latest is the day whose latest run is the lowest —
+    the same value the JSON window summary reports as
+    ``worst_day_latest`` / ``worst_day_latest_accuracy`` and the
+    ``--min-day-latest`` gate checks, so the summary naming, the
+    JSON and the gate can never name different days; ties name the
+    earliest day, mirroring the worst day's tie-break, so the result
+    is deterministic.
+    Returns (None, None) when there are no days.
+    """
+    if not day_rows:
+        return None, None
+    worst_day, worst_rows = min(
+        day_rows,
+        key=lambda pair: (pair[1][-1]["accuracy"], pair[0]),
+    )
+    return worst_day, worst_rows[-1]["accuracy"]
+
+
 def render(day_rows, window_days, by_llm=False, quiet=False):
     """Render the trend as plain text lines (one per day + a summary).
 
+    Each per-day line also names the day's latest provider (the llm
+    of the day's last run, blank cells grouping under "-"), the same
+    value the JSON ``days`` entries report as ``latest_provider``, so
+    a per-day dip can be attributed to a provider without ``--json``.
     The summary line also shows the distinct-LLM count, so the
     ``--min-llms`` gate's input is visible at a glance (blank llm
     cells don't count, same as the per-day ``llm=`` lists). With
@@ -300,7 +447,43 @@ def render(day_rows, window_days, by_llm=False, quiet=False):
     (the provider behind the window's newest run — the same value
     the summary already prints as ``latest`` and the
     ``--min-latest`` gate checks), so the provider behind the
-    latest run stays visible on the summary line too. A per-provider breakdown follows the
+    latest run stays visible on the summary line too. It also names
+    the thinnest day (the day with the fewest runs in the window,
+    ties naming the earliest day — the same values the JSON window
+    summary reports as ``thinnest_day`` / ``thinnest_day_runs`` and
+    the ``--min-day-runs`` gate checks), so the thinnest day stays
+    visible on the summary line without reading the per-day lines.
+    It also names the worst day latest (the day whose latest run is
+    the lowest, ties naming the earliest day — the same values the
+    JSON window summary reports as ``worst_day_latest`` /
+    ``worst_day_latest_accuracy`` and the ``--min-day-latest`` gate
+    checks), so the day that ended on the worst run stays visible on
+    the summary line without reading the per-day lines.
+    The summary
+    line also names the worst day (the day with the lowest rounded
+    per-day average accuracy, ties naming the earliest day — the
+    same values the JSON window summary reports as ``worst_day`` /
+    ``worst_day_avg`` and the ``--min-day-avg`` gate checks),
+    unconditionally — it is a window fact like avg / worst /
+    latest, not a ``--by-llm`` detail, so the bad day stays visible
+    even when ``quiet`` hides the per-day lines. The worst day's
+    per-day line also carries a ``← worst day`` marker (the same day,
+    from the same shared ``_worst_day()`` helper, so the per-day
+    marker, the summary naming, the JSON and the ``--min-day-avg``
+    gate can never name different days), so the bad day stands out
+    in the full (non-quiet) output without scanning the averages.
+    The worst day latest's per-day line also carries a
+    ``← worst day latest`` marker (the same day, from the same
+    shared ``_worst_day_latest()`` helper, so the per-day marker,
+    the summary naming, the JSON and the ``--min-day-latest`` gate
+    can never name different days), so the day that ended on the
+    worst run stands out in the full (non-quiet) output without
+    scanning the latest runs — symmetric with the worst-day marker.
+    A day that is both carries both markers, worst day latest
+    first (the same order the summary line names them), so its
+    line still ends with ``← worst day``.
+    A per-provider
+    breakdown follows the
     summary (blank llm cells group under "-", like the per-day lines),
     with each provider's share of the window's runs, average accuracy,
     worst run, and latest run, so a provider with a high average but
@@ -316,6 +499,19 @@ def render(day_rows, window_days, by_llm=False, quiet=False):
     total_runs = 0
     all_accuracies = []
     window_llms = set()
+    # the worst day is computed once up front from the shared helper,
+    # so the per-day marker below and the summary naming later can
+    # never name different days (the JSON window summary and the
+    # --min-day-avg gate use the same helper too); empty windows
+    # get (None, None), which the summary block never reaches
+    worst_day, worst_day_avg = _worst_day(day_rows)
+    # the worst day latest is computed once up front the same way —
+    # the per-day marker below, the summary naming later, the JSON
+    # window summary and the --min-day-latest gate all share this
+    # one pair, so they can never name different days; empty
+    # windows get (None, None), which the summary block never
+    # reaches
+    worst_day_latest, worst_day_latest_acc = _worst_day_latest(day_rows)
     for day, rows in day_rows:
         total_runs += len(rows)
         all_accuracies.extend(r["accuracy"] for r in rows)
@@ -324,11 +520,31 @@ def render(day_rows, window_days, by_llm=False, quiet=False):
             continue
         summary = summarize(rows)
         llms = ",".join(sorted({r["llm"] for r in rows if r["llm"]}) or ["-"])
-        lines.append(
+        # the day's latest provider is the llm of the day's last run
+        # (blank cells group under "-"), mirroring the JSON days[]
+        # latest_provider naming, so a per-day dip can be attributed
+        # to a provider without --json
+        latest_provider = rows[-1]["llm"] or "-"
+        per_day_line = (
             f"{day.isoformat()}  runs={summary['runs']:>2}  "
             f"avg={summary['avg_accuracy']:>5.1f}%  min={summary['min_accuracy']:>5.1f}%  "
-            f"llm={llms}"
+            f"llm={llms}  latest provider: {latest_provider}"
         )
+        # the worst day latest's per-day line carries a marker too,
+        # symmetric with the worst-day marker, so the day that ended
+        # on the worst run stands out in the full (non-quiet) output
+        # without scanning the latest runs — the marker is appended
+        # before the worst-day marker (the same order the summary
+        # line names them), so a day that is both still ends with
+        # "← worst day"
+        if day == worst_day_latest:
+            per_day_line += "  ← worst day latest"
+        # the worst day's per-day line carries a marker, so the bad
+        # day stands out in the full (non-quiet) output without
+        # scanning the averages
+        if day == worst_day:
+            per_day_line += "  ← worst day"
+        lines.append(per_day_line)
     if all_accuracies:
         window_avg = round(sum(all_accuracies) / len(all_accuracies), 1)
         summary_line = (
@@ -372,6 +588,32 @@ def render(day_rows, window_days, by_llm=False, quiet=False):
                 f", thinnest provider: {thinnest_provider} "
                 f"({thinnest_runs} run{'s' if thinnest_runs != 1 else ''})"
             )
+            # the thinnest day has the fewest runs in the window —
+            # the same value the JSON window summary reports as
+            # ``thinnest_day`` / ``thinnest_day_runs`` and the
+            # --min-day-runs gate checks; ties name the earliest
+            # day, mirroring the worst day's tie-break from the
+            # same (fewest runs, date) ordering, and the pair comes
+            # from the shared helper, so the summary naming, the
+            # JSON and the gate can never name different days
+            thinnest_day, thinnest_day_runs = _thinnest_day(day_rows)
+            summary_line += (
+                f", thinnest day: {thinnest_day.isoformat()} "
+                f"({thinnest_day_runs} run{'s' if thinnest_day_runs != 1 else ''})"
+            )
+            # the worst day latest is the day whose latest run is
+            # the lowest — the same values the JSON window summary
+            # reports as ``worst_day_latest`` /
+            # ``worst_day_latest_accuracy`` and the --min-day-latest
+            # gate checks; ties name the earliest day, mirroring
+            # the worst day's tie-break, and the pair is the one
+            # computed at the top of render() from the shared
+            # helper, so the summary naming, the per-day marker,
+            # the JSON and the gate can never name different days
+            summary_line += (
+                f", worst day latest: {worst_day_latest.isoformat()} "
+                f"({worst_day_latest_acc:.1f}%)"
+            )
             # the latest provider ran the window's newest run — the
             # same value the summary already prints as ``latest``
             # and the --min-latest gate checks; its provider is the
@@ -384,6 +626,19 @@ def render(day_rows, window_days, by_llm=False, quiet=False):
                 f", latest provider: {latest_provider} "
                 f"({all_accuracies[-1]:.1f}%)"
             )
+        # the worst day is the day with the lowest rounded per-day
+        # average accuracy — the same values the JSON window summary
+        # reports as worst_day / worst_day_avg and the
+        # --min-day-avg gate checks — so the bad day stays visible
+        # even in --quiet mode without reading the per-day lines;
+        # it is a window fact like avg / worst / latest, so it
+        # prints unconditionally, not only with --by-llm; the
+        # (worst_day, worst_day_avg) pair comes from the shared
+        # helper computed at the top of render(), the same pair the
+        # per-day marker uses
+        summary_line += (
+            f", worst day: {worst_day.isoformat()} ({worst_day_avg:.1f}%)"
+        )
         lines.append(summary_line)
         if by_llm:
             lines.append("by LLM:")
@@ -413,12 +668,31 @@ def trend_dict(day_rows, window_days):
     plus its run count (``thinnest_provider`` /
     ``thinnest_provider_runs``, the fewest runs in the window, ties
     naming the alphabetically first provider — the same value the
-    ``--min-provider-runs`` gate checks) — and the latest provider's
+    ``--min-provider-runs`` gate checks) — and the thinnest day's
+    date plus its run count (``thinnest_day`` /
+    ``thinnest_day_runs``, the day with the fewest runs in the
+    window, ties naming the earliest day — the same value the
+    ``--min-day-runs`` gate checks) — and the latest provider's
     name plus its accuracy (``latest_provider`` /
     ``latest_provider_accuracy``, the provider behind the window's
     newest run — the same value the summary prints as ``latest``
-    and the ``--min-latest`` gate checks),
-    one per-day summary (runs, avg/min/latest accuracy, llms seen),
+    and the ``--min-latest`` gate checks) — and the worst day's
+    date plus its average accuracy (``worst_day`` /
+    ``worst_day_avg``, the day with the lowest rounded per-day
+    average, ties naming the earliest day — the same values the
+    ``--min-day-avg`` gate checks) — and the worst day latest's
+    date plus its latest-run accuracy (``worst_day_latest`` /
+    ``worst_day_latest_accuracy``, the day whose latest run is the
+    lowest, ties naming the earliest day — the same values the
+    ``--min-day-latest`` gate checks),
+    one per-day summary (runs, avg/min/latest accuracy, the latest
+    provider's name (``latest_provider`` — the llm of the day's last
+    run, blank cells grouping under "-"), llms seen, and the
+    ``is_worst_day`` / ``is_worst_day_latest`` flags — the same
+    values the prose per-day lines mark with ``← worst day`` /
+    ``← worst day latest``, from the same shared helpers, so the
+    JSON flags, the markers, the window summary and the gates can
+    never name different days),
     and one entry per provider (runs, share of the window's runs,
     average, worst, latest accuracy).
     The numbers mirror the prose ``render()`` output exactly, including
@@ -431,6 +705,17 @@ def trend_dict(day_rows, window_days):
     all_accuracies = []
     window_llms = set()
     by_provider = {}
+    # the worst day is computed once up front from the shared helper,
+    # so the per-day flags below, the window summary and the
+    # --min-day-avg gate can never name different days; empty
+    # windows get (None, None), which the flags below never reach
+    # (no days) and the window summary reports as null / 0.0
+    worst_day, worst_day_avg = _worst_day(day_rows)
+    # the worst day latest is computed once up front the same way —
+    # the per-day flags below, the window summary and the
+    # --min-day-latest gate all share this one pair, so they can
+    # never name different days
+    worst_day_latest, worst_day_latest_acc = _worst_day_latest(day_rows)
     for day, rows in day_rows:
         summary = summarize(rows)
         all_accuracies.extend(r["accuracy"] for r in rows)
@@ -442,7 +727,20 @@ def trend_dict(day_rows, window_days):
                 "avg_accuracy": summary["avg_accuracy"],
                 "min_accuracy": summary["min_accuracy"],
                 "latest_accuracy": summary["latest_accuracy"],
+                # the day's latest provider is the llm of the day's
+                # last run (blank cells group under "-"), mirroring
+                # the window-level latest_provider naming, so a
+                # per-day dip can be attributed to a provider
+                "latest_provider": rows[-1]["llm"] or "-",
                 "llms": sorted({r["llm"] for r in rows if r["llm"]}),
+                # the worst-day flags are the same values the prose
+                # per-day lines mark with "← worst day" /
+                # "← worst day latest", from the shared helpers
+                # computed up front — a day that is both carries
+                # both flags, so a CI dashboard gets the markers
+                # without parsing prose
+                "is_worst_day": day == worst_day,
+                "is_worst_day_latest": day == worst_day_latest,
             }
         )
         for r in rows:
@@ -481,6 +779,17 @@ def trend_dict(day_rows, window_days):
     latest_provider = None
     if day_rows:
         latest_provider = day_rows[-1][1][-1]["llm"] or "-"
+    # the thinnest day has the fewest runs in the window — the same
+    # value the --min-day-runs gate checks — so a CI dashboard gets
+    # the thinnest day from the window summary without parsing the
+    # per-day lines; the pair comes from the shared helper, so the
+    # JSON, the summary naming and the gate can never name different
+    # days
+    thinnest_day, thinnest_day_runs = _thinnest_day(day_rows)
+    # the worst day and the worst day latest pairs are the ones
+    # computed up front for the per-day flags — the window summary
+    # reuses them, so the flags, the summary naming and the gates
+    # can never name different days
     return {
         "window": {
             "window_days": window_days,
@@ -512,9 +821,25 @@ def trend_dict(day_rows, window_days):
             "thinnest_provider_runs": (
                 len(by_provider[thinnest_provider]) if thinnest_provider else 0
             ),
+            "thinnest_day": thinnest_day.isoformat() if thinnest_day else None,
+            "thinnest_day_runs": (
+                thinnest_day_runs if thinnest_day_runs is not None else 0
+            ),
             "latest_provider": latest_provider,
             "latest_provider_accuracy": (
                 all_accuracies[-1] if all_accuracies else 0.0
+            ),
+            "worst_day": worst_day.isoformat() if worst_day else None,
+            "worst_day_avg": (
+                worst_day_avg if worst_day_avg is not None else 0.0
+            ),
+            "worst_day_latest": (
+                worst_day_latest.isoformat() if worst_day_latest else None
+            ),
+            "worst_day_latest_accuracy": (
+                worst_day_latest_acc
+                if worst_day_latest_acc is not None
+                else 0.0
             ),
         },
         "days": days,
@@ -573,6 +898,15 @@ def main(argv=None, today=None) -> int:
         help="warn and exit 1 when the rolling window's average accuracy "
         "is below PCT (a fresh, thick but bad trend still shows red; "
         "unset disables the check)",
+    )
+    parser.add_argument(
+        "--min-day-avg",
+        type=float,
+        default=None,
+        metavar="PCT",
+        help="warn and exit 1 when any single day's average accuracy "
+        "in the rolling window is below PCT (a bad day can't hide "
+        "inside a healthy window average; unset disables the check)",
     )
     parser.add_argument(
         "--min-worst",
@@ -641,6 +975,26 @@ def main(argv=None, today=None) -> int:
         "disables the check)",
     )
     parser.add_argument(
+        "--min-day-runs",
+        type=int,
+        default=None,
+        metavar="N",
+        help="warn and exit 1 when any single day in the rolling "
+        "window has fewer than N runs (a day with a single lucky "
+        "run can't hide inside a thick window; unset disables "
+        "the check)",
+    )
+    parser.add_argument(
+        "--min-day-latest",
+        type=float,
+        default=None,
+        metavar="PCT",
+        help="warn and exit 1 when any single day's latest run "
+        "in the rolling window is below PCT (a day that ends on "
+        "a regression shows red even when its average is fine; "
+        "unset disables the check)",
+    )
+    parser.add_argument(
         "--by-llm",
         action="store_true",
         help="print a per-provider breakdown (runs, average, worst "
@@ -671,6 +1025,8 @@ def main(argv=None, today=None) -> int:
         parser.error("--min-runs must be a non-negative integer")
     if args.min_avg is not None and not 0 <= args.min_avg <= 100:
         parser.error("--min-avg must be between 0 and 100")
+    if args.min_day_avg is not None and not 0 <= args.min_day_avg <= 100:
+        parser.error("--min-day-avg must be between 0 and 100")
     if args.min_worst is not None and not 0 <= args.min_worst <= 100:
         parser.error("--min-worst must be between 0 and 100")
     if args.min_latest is not None and not 0 <= args.min_latest <= 100:
@@ -685,6 +1041,10 @@ def main(argv=None, today=None) -> int:
         parser.error("--min-llms must be a non-negative integer")
     if args.min_provider_runs is not None and args.min_provider_runs < 0:
         parser.error("--min-provider-runs must be a non-negative integer")
+    if args.min_day_runs is not None and args.min_day_runs < 0:
+        parser.error("--min-day-runs must be a non-negative integer")
+    if args.min_day_latest is not None and not 0 <= args.min_day_latest <= 100:
+        parser.error("--min-day-latest must be between 0 and 100")
     try:
         rows = read_history(args.history)
     except (OSError, ValueError) as exc:
@@ -719,6 +1079,33 @@ def main(argv=None, today=None) -> int:
                 print(
                     f"warning: eval window average {window_avg:.1f}% is below "
                     f"minimum {args.min_avg:.1f}%",
+                    file=sys.stderr,
+                )
+                exit_code = 1
+    if args.min_day_avg is not None:
+        if not window:
+            print(
+                f"warning: eval history window holds no runs "
+                f"(minimum day average {args.min_day_avg:.1f}%)",
+                file=sys.stderr,
+            )
+            exit_code = 1
+        else:
+            # the worst day comes from the shared helper — the same
+            # day the JSON window summary reports as worst_day, so
+            # the warning names a value the reader can see in both
+            # the prose and the JSON
+            by_day_window = {}
+            for r in window:
+                by_day_window.setdefault(r["date"], []).append(r)
+            worst_day, worst_day_avg = _worst_day(
+                sorted(by_day_window.items())
+            )
+            if worst_day_avg < args.min_day_avg:
+                print(
+                    f"warning: eval window worst day average "
+                    f"{worst_day_avg:.1f}% on {worst_day.isoformat()} "
+                    f"is below minimum day average {args.min_day_avg:.1f}%",
                     file=sys.stderr,
                 )
                 exit_code = 1
@@ -844,6 +1231,60 @@ def main(argv=None, today=None) -> int:
                     f"warning: eval window provider {thinnest} has only "
                     f"{thinnest_runs} run(s) "
                     f"(minimum {args.min_provider_runs})",
+                    file=sys.stderr,
+                )
+                exit_code = 1
+    if args.min_day_runs is not None:
+        if not window:
+            print(
+                f"warning: eval history window holds no runs "
+                f"(minimum day runs {args.min_day_runs})",
+                file=sys.stderr,
+            )
+            exit_code = 1
+        else:
+            # the thinnest day comes from the shared helper — the
+            # same day the JSON window summary reports as
+            # thinnest_day, so the warning names a value the reader
+            # can see in both the prose and the JSON
+            by_day_window = {}
+            for r in window:
+                by_day_window.setdefault(r["date"], []).append(r)
+            thinnest_day, thinnest_runs = _thinnest_day(
+                sorted(by_day_window.items())
+            )
+            if thinnest_runs < args.min_day_runs:
+                print(
+                    f"warning: eval window day {thinnest_day.isoformat()} "
+                    f"has only {thinnest_runs} run(s) "
+                    f"(minimum {args.min_day_runs})",
+                    file=sys.stderr,
+                )
+                exit_code = 1
+    if args.min_day_latest is not None:
+        if not window:
+            print(
+                f"warning: eval history window holds no runs "
+                f"(minimum day latest {args.min_day_latest:.1f}%)",
+                file=sys.stderr,
+            )
+            exit_code = 1
+        else:
+            # the worst day latest comes from the shared helper —
+            # the same day the JSON window summary reports as
+            # worst_day_latest, so the warning names a value the
+            # reader can see in both the prose and the JSON
+            by_day_window = {}
+            for r in window:
+                by_day_window.setdefault(r["date"], []).append(r)
+            worst_day_latest, worst_day_latest_acc = _worst_day_latest(
+                sorted(by_day_window.items())
+            )
+            if worst_day_latest_acc < args.min_day_latest:
+                print(
+                    f"warning: eval window day {worst_day_latest.isoformat()} "
+                    f"latest {worst_day_latest_acc:.1f}% is below "
+                    f"minimum day latest {args.min_day_latest:.1f}%",
                     file=sys.stderr,
                 )
                 exit_code = 1
